@@ -1,0 +1,329 @@
+"""Golden and validation tests for the pure-Python CFOUR generator."""
+
+import pytest
+
+from cfour_input_generator.generator import (
+    Atom,
+    CfourError,
+    CfourOptions,
+    build_keywords,
+    generate_zmat,
+    job_warnings,
+)
+
+WATER = [
+    Atom("O", 0.0, 0.0, 0.0),
+    Atom("H", 0.757, 0.586, 0.0),
+    Atom("H", -0.757, 0.586, 0.0),
+]
+
+
+def test_golden_single_point_hf_sto3g():
+    text = generate_zmat(WATER, CfourOptions(title="Water HF/STO-3G", method="HF", basis="STO-3G"))
+    assert text == (
+        "Water HF/STO-3G\n"
+        "O 0.00000000 0.00000000 0.00000000\n"
+        "H 0.75700000 0.58600000 0.00000000\n"
+        "H -0.75700000 0.58600000 0.00000000\n"
+        "*CFOUR(CALC=SCF,BASIS=STO-3G,COORD=CARTESIAN,UNITS=ANGSTROM)\n"
+    )
+
+
+def test_golden_ccsdt_charged_with_convergence():
+    text = generate_zmat(
+        WATER,
+        CfourOptions(
+            title="Water CCSD(T)/cc-pVTZ",
+            method="CCSD(T)",
+            basis="cc-pVTZ",
+            charge=-1,
+            scf_conv=10,
+            cc_conv=9,
+        ),
+    )
+    assert text == (
+        "Water CCSD(T)/cc-pVTZ\n"
+        "O 0.00000000 0.00000000 0.00000000\n"
+        "H 0.75700000 0.58600000 0.00000000\n"
+        "H -0.75700000 0.58600000 0.00000000\n"
+        "*CFOUR(CALC=CCSD(T),BASIS=cc-pVTZ,COORD=CARTESIAN,UNITS=ANGSTROM,CHARGE=-1\n"
+        " SCF_CONV=10,CC_CONV=9)\n"
+    )
+
+
+def test_open_shell_defaults_to_uhf():
+    keywords = build_keywords(CfourOptions(method="MP2", basis="PVDZ", multiplicity=2))
+    assert "CALC=MP2" in keywords
+    assert "MULTIPLICITY=2" in keywords
+    assert "REFERENCE=UHF" in keywords
+
+
+def test_open_shell_rohf_explicit():
+    keywords = build_keywords(
+        CfourOptions(method="CCSD", basis="DZ", multiplicity=3, reference="ROHF")
+    )
+    assert "REFERENCE=ROHF" in keywords
+    assert "MULTIPLICITY=3" in keywords
+
+
+def test_closed_shell_emits_no_charge_mult_reference():
+    keywords = build_keywords(CfourOptions())
+    assert not any(k.startswith("CHARGE=") for k in keywords)
+    assert not any(k.startswith("MULTIPLICITY=") for k in keywords)
+    assert not any(k.startswith("REFERENCE=") for k in keywords)
+
+
+def test_units_bohr():
+    keywords = build_keywords(CfourOptions(units="BOHR"))
+    assert "UNITS=BOHR" in keywords
+    assert "COORD=CARTESIAN" in keywords
+
+
+def test_keyword_section_wraps_and_closes():
+    text = generate_zmat(
+        WATER,
+        CfourOptions(
+            method="CCSD(T)",
+            basis="AUG-PVTZ",
+            charge=-2,
+            multiplicity=2,
+            reference="ROHF",
+            scf_conv=12,
+            cc_conv=11,
+        ),
+    )
+    section = text.splitlines()[-2:]
+    joined = "".join(line.strip() for line in section)
+    assert joined.startswith("*CFOUR(")
+    assert joined.endswith(")")
+    for token in (
+        "CALC=CCSD(T)",
+        "BASIS=AUG-PVTZ",
+        "CHARGE=-2",
+        "MULTIPLICITY=2",
+        "REFERENCE=ROHF",
+        "SCF_CONV=12",
+        "CC_CONV=11",
+    ):
+        assert token in joined
+
+
+def test_title_is_single_line():
+    text = generate_zmat(WATER, CfourOptions(title="first\nsecond"))
+    assert text.splitlines()[0] == "first second"
+
+
+def test_atom_input_forms_and_symbol_normalization():
+    text = generate_zmat(
+        [("CL", 0, 0, 0), {"symbol": "h", "x": 0.0, "y": 0.0, "z": 1.2745244}],
+        CfourOptions(title="HCl", method="CCSD", basis="DZP"),
+    )
+    lines = text.splitlines()
+    assert lines[1].startswith("Cl ")
+    assert lines[2].startswith("H ")
+
+
+def test_optimization_keywords():
+    keywords = build_keywords(CfourOptions(job="opt", geo_method="TS", geo_conv=6,
+                                           geo_maxcyc=100, geo_maxstep=200))
+    assert "GEO_METHOD=TS" in keywords
+    assert "GEO_CONV=6" in keywords
+    assert "GEO_MAXCYC=100" in keywords
+    assert "GEO_MAXSTEP=200" in keywords
+    # Default optimization method is NR.
+    assert "GEO_METHOD=NR" in build_keywords(CfourOptions(job="opt"))
+    with pytest.raises(CfourError, match="GEO_METHOD"):
+        build_keywords(CfourOptions(job="opt", geo_method="BFGS"))
+
+
+def test_frequency_keywords():
+    keywords = build_keywords(CfourOptions(job="freq"))
+    assert "VIB=FINDIF" in keywords  # default mode
+    assert "VIB=ANALYTIC" in build_keywords(CfourOptions(job="freq", freq_mode="ANALYTIC"))
+    assert "VIB=EXACT" in build_keywords(CfourOptions(job="freq", freq_mode="EXACT"))
+    keywords = build_keywords(CfourOptions(
+        job="freq", freq_mode="FINDIF", fd_calctype="GRADONLY",
+        fd_stepsize=10, fd_project=False,
+    ))
+    assert "FD_CALCTYPE=GRADONLY" in keywords
+    assert "FD_STEPSIZE=10" in keywords
+    assert "FD_PROJECT=OFF" in keywords
+    with pytest.raises(CfourError, match="FD_"):
+        build_keywords(CfourOptions(job="freq", freq_mode="ANALYTIC", fd_stepsize=5))
+
+
+def test_opt_freq_carry_documented_cartesian_warning():
+    assert job_warnings(CfourOptions(job="sp")) == []
+    for job in ("opt", "freq"):
+        warnings = job_warnings(CfourOptions(job=job))
+        assert len(warnings) == 1
+        assert "single-point" in warnings[0]
+
+
+def test_unknown_job_rejected():
+    with pytest.raises(CfourError, match="Unknown job"):
+        generate_zmat(WATER, CfourOptions(job="ts"))
+
+
+def test_empty_molecule_rejected():
+    with pytest.raises(CfourError, match="At least one atom"):
+        generate_zmat([], CfourOptions())
+
+
+def test_unknown_element_rejected():
+    with pytest.raises(CfourError, match="Unknown element"):
+        Atom("Xx", 0.0, 0.0, 0.0)
+
+
+def test_nonfinite_coordinate_rejected():
+    with pytest.raises(CfourError, match="not finite"):
+        Atom("H", float("inf"), 0.0, 0.0)
+
+
+def test_unknown_method_and_basis_rejected():
+    with pytest.raises(CfourError, match="Unknown method"):
+        build_keywords(CfourOptions(method="B3LYP"))
+    with pytest.raises(CfourError, match="Unknown basis"):
+        build_keywords(CfourOptions(basis="6-31G(d)"))
+
+
+def test_cc_conv_requires_cc_method():
+    with pytest.raises(CfourError, match="CC_CONV"):
+        build_keywords(CfourOptions(method="HF", cc_conv=9))
+    # MP2 has no CC amplitude equations either.
+    with pytest.raises(CfourError, match="CC_CONV"):
+        build_keywords(CfourOptions(method="MP2", cc_conv=9))
+    assert "CC_CONV=9" in build_keywords(CfourOptions(method="CCSD", cc_conv=9))
+
+
+def test_conv_range_validated():
+    with pytest.raises(CfourError, match="SCF_CONV"):
+        build_keywords(CfourOptions(scf_conv=0))
+    with pytest.raises(CfourError, match="SCF_CONV"):
+        build_keywords(CfourOptions(scf_conv=16))
+
+
+def test_bad_multiplicity_and_reference_rejected():
+    with pytest.raises(CfourError, match="Multiplicity"):
+        build_keywords(CfourOptions(multiplicity=0))
+    with pytest.raises(CfourError, match="Reference"):
+        build_keywords(CfourOptions(reference="GHF"))
+
+
+def test_extra_keywords_appended_and_deduplicated():
+    keywords = build_keywords(CfourOptions(extra_keywords={"PRINT": "1"}))
+    assert keywords[-1] == "PRINT=1"
+    with pytest.raises(CfourError, match="duplicates"):
+        build_keywords(CfourOptions(extra_keywords={"CALC": "MP2"}))
+
+
+# ----------------------------------------------------------------------
+# Expanded famous scope
+# ----------------------------------------------------------------------
+
+def test_expanded_methods():
+    cases = {
+        "MP3": "CALC=MP3",
+        "SDQ-MP4": "CALC=SDQ-MP4",
+        "MP4": "CALC=MP4",
+        "CCD": "CALC=CCD",
+        "CCSD[T]": "CALC=CCSD[T]",
+        "CCSDT": "CALC=CCSDT",
+        "CCSDT-3": "CALC=CCSDT-3",
+        "CC2": "CALC=CC2",
+        "CC3": "CALC=CC3",
+        "QCISD": "CALC=QCISD",
+        "QCISD(T)": "CALC=QCISD(T)",
+        "CID": "CALC=CID",
+        "CISD": "CALC=CISD",
+        "LCCD": "CALC=LCCD",
+        "LCCSD": "CALC=LCCSD",
+        "UCC(4)": "CALC=UCC(4)",
+    }
+    for method, expected in cases.items():
+        assert expected in build_keywords(CfourOptions(method=method)), method
+    # MRCC-only / not-public-release levels stay excluded.
+    for method in ("CCSDTQ", "FCI", "CASSCF", "B3LYP"):
+        with pytest.raises(CfourError, match="Unknown method"):
+            build_keywords(CfourOptions(method=method))
+
+
+def test_expanded_bases():
+    for basis in (
+        "3-21G", "6-31G*", "6-311G**", "TZ", "TZP", "TZ2P", "PVQZ",
+        "PV5Z", "PCVDZ", "PCVTZ", "AUG-PVQZ", "AUG-PV5Z", "D-AUG-PVDZ",
+        "D-AUG-PVTZ", "cc-pVQZ", "cc-pV5Z", "cc-pCVDZ", "WMR", "ANO0",
+        "ANO1", "ANO2", "ANO-RCC",
+    ):
+        assert f"BASIS={basis}" in build_keywords(CfourOptions(basis=basis)), basis
+
+
+def test_frozen_core():
+    assert "FROZEN_CORE=ON" in build_keywords(
+        CfourOptions(method="MP2", frozen_core=True)
+    )
+    with pytest.raises(CfourError, match="FROZEN_CORE"):
+        build_keywords(CfourOptions(method="HF", frozen_core=True))
+
+
+def test_props():
+    for props in ("FIRST_ORDER", "SECOND_ORDER", "NMR"):
+        assert f"PROPS={props}" in build_keywords(CfourOptions(props=props))
+    with pytest.raises(CfourError, match="Props"):
+        build_keywords(CfourOptions(props="RAMAN"))
+
+
+def test_iteration_and_lineq_keywords():
+    keywords = build_keywords(CfourOptions(
+        method="CCSD(T)", scf_maxcyc=200, cc_maxcyc=100, lineq_conv=10,
+    ))
+    assert "SCF_MAXCYC=200" in keywords
+    assert "CC_MAXCYC=100" in keywords
+    assert "LINEQ_CONV=10" in keywords
+    with pytest.raises(CfourError, match="CC_MAXCYC"):
+        build_keywords(CfourOptions(method="MP2", cc_maxcyc=10))
+    with pytest.raises(CfourError, match="LINEQ_CONV"):
+        build_keywords(CfourOptions(method="HF", lineq_conv=10))
+
+
+def test_memory_keywords():
+    keywords = build_keywords(CfourOptions(memory_size=500, memory_unit="MB"))
+    assert "MEMORY_SIZE=500" in keywords
+    assert "MEM_UNIT=MB" in keywords
+    with pytest.raises(CfourError, match="MEM_UNIT"):
+        build_keywords(CfourOptions(memory_size=1, memory_unit="XB"))
+
+
+def test_symmetry_spherical_abcd_ccprog():
+    keywords = build_keywords(CfourOptions(
+        method="CCSD", symmetry=False, spherical=False,
+        abcdtype="AOBASIS", cc_program="ECC",
+    ))
+    assert "SYMMETRY=OFF" in keywords
+    assert "SPHERICAL=OFF" in keywords
+    assert "ABCDTYPE=AOBASIS" in keywords
+    assert "CC_PROGRAM=ECC" in keywords
+    # Defaults emit none of these.
+    plain = build_keywords(CfourOptions())
+    assert not any(k.startswith(("SYMMETRY=", "SPHERICAL=", "ABCDTYPE=", "CC_PROGRAM="))
+                   for k in plain)
+    with pytest.raises(CfourError, match="ABCDTYPE"):
+        build_keywords(CfourOptions(method="HF", abcdtype="AOBASIS"))
+    with pytest.raises(CfourError, match="CC_PROGRAM"):
+        build_keywords(CfourOptions(method="MP2", cc_program="ECC"))
+
+
+def test_golden_opt_and_freq():
+    text = generate_zmat(WATER, CfourOptions(
+        title="Water opt", method="HF", basis="DZ", job="opt", geo_conv=6,
+    ))
+    assert text.splitlines()[-2:] == [
+        "*CFOUR(CALC=SCF,BASIS=DZ,COORD=CARTESIAN,UNITS=ANGSTROM,GEO_METHOD=NR",
+        " GEO_CONV=6)",
+    ]
+    text = generate_zmat(WATER, CfourOptions(
+        title="Water freq", method="MP2", basis="PVDZ", job="freq",
+    ))
+    assert text.splitlines()[-1] == (
+        "*CFOUR(CALC=MP2,BASIS=PVDZ,COORD=CARTESIAN,UNITS=ANGSTROM,VIB=FINDIF)"
+    )

@@ -1,0 +1,1 @@
+{"archive":"cfour_input_generator_{version}.zip","assets":["cfour_input_generator_{version}.zip"],"exclude":["*/__pycache__/*","*/.git/*"],"include":["README.md","LICENSE","COPYING","LICENSING.md"],"package":"cfour_input_generator","source":"cfour_input_generator/__init__.py","title":"CFOUR Input Generator"}
