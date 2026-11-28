@@ -5,7 +5,7 @@
 [![GitHub Downloads](https://img.shields.io/github/downloads/HiroYokoyama/moleditpy_cfour_input_generator/total)](https://github.com/HiroYokoyama/moleditpy_cfour_input_generator/releases)
 
 A [MoleditPy](https://github.com/HiroYokoyama/python_molecular_editor) plugin that
-writes **CFOUR** (*Coupled-Cluster techniques for Computational Chemistry*)
+writes **[CFOUR](https://www.cfour.de/)** (*Coupled-Cluster techniques for Computational Chemistry*)
 input files (`ZMAT`) from the molecule currently open in MoleditPy, with a
 live preview of the complete input before you save.
 
