@@ -5,7 +5,7 @@ import logging
 import os
 
 PLUGIN_NAME = "CFOUR Input Generator"
-PLUGIN_VERSION = "0.1.0"
+PLUGIN_VERSION = "0.1.1"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Generates input files (ZMAT) for CFOUR (Coupled-Cluster techniques "
@@ -16,7 +16,7 @@ PLUGIN_DESCRIPTION = (
 PLUGIN_CATEGORY = "Export"
 PLUGIN_TAGS = ["DFT", "Generator"]
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"
-PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9, <3.15"
+PLUGIN_SUPPORTED_PYTHON_VERSION = ">=3.9"
 PLUGIN_DEPENDENCIES = ["PySide6-Essentials"]
 PLUGIN_LICENSE = "LGPL-3.0-or-later"
 
