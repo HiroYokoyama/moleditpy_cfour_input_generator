@@ -25,20 +25,20 @@ themselves (``GEO_METHOD``/``GEO_CONV``/…, ``VIBRATION``/``VIB``,
 ``FD_*``) are documented in the official keyword list, so this
 generator emits them for ``opt``/``freq`` jobs — but
 :func:`job_warnings` reports the documented Cartesian caveat for
-those jobs, and the plugin dialog displays it.  Users who need
-optimizations or frequencies exactly as documented in the manual
-should use the generated keywords with a Z-matrix geometry section.
+those jobs, and the plugin dialog displays it.  The geometry section
+has to be replaced by a Z-matrix before such a job is run.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 __all__ = [
     "Atom",
     "BASES",
-    "CARTESIAN_JOB_WARNING",
+    "CARTESIAN_JOB_WARNINGS",
     "CfourError",
     "CfourOptions",
     "CfourRestrictionError",
@@ -164,18 +164,23 @@ MEM_UNITS = ["INTEGERWORDS", "kB", "MB", "GB", "TB"]
 
 _UNITS = ["ANGSTROM", "BOHR"]
 
-#: Documented caveat attached to opt/freq jobs with Cartesian input.
-CARTESIAN_JOB_WARNING = (
-    "CFOUR documentation caveat: with Cartesian coordinates only "
-    "single-point calculations are documented ('Use Of Cartesian "
-    "Coordinates'); geometry optimizations are documented for "
-    "Z-matrix input with *-marked variables. The keywords emitted "
-    "for this job follow the official keyword list, but for a "
-    "calculation exactly as documented in the manual, use them with "
-    "a Z-matrix geometry section."
-)
+#: What the documentation says about opt/freq jobs with Cartesian input.
+CARTESIAN_JOB_WARNINGS = {
+    "opt": (
+        "CFOUR cannot optimize a geometry with this input: optimizations need "
+        "a Z-matrix with *-marked variables, and Cartesian coordinates "
+        "(COORD=CARTESIAN) are for single-point calculations. Replace the "
+        "geometry section by a Z-matrix before running the job."
+    ),
+    "freq": (
+        "The CFOUR manual allows only single-point calculations with Cartesian "
+        "coordinates (COORD=CARTESIAN), so this frequency job may not run. "
+        "Replace the geometry section by a Z-matrix to be sure."
+    ),
+}
 
-_ELEMENTS = {
+#: Element symbols in the order of their atomic numbers.
+_ELEMENTS = (
     "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne",
     "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca",
     "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
@@ -186,7 +191,7 @@ _ELEMENTS = {
     "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg",
     "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th",
     "Pa", "U", "Np", "Pu",
-}
+)
 
 
 def _normalize_symbol(symbol):
@@ -286,10 +291,17 @@ def _normalize_job(job):
 
 
 def job_warnings(options):
-    """Documented caveats for the requested job (see design.md)."""
-    if _normalize_job(options.job) in ("opt", "freq"):
-        return [CARTESIAN_JOB_WARNING]
-    return []
+    """Remarks on the requested job that do not stop it (see design.md)."""
+    warnings = []
+    job = _normalize_job(options.job)
+    if job in CARTESIAN_JOB_WARNINGS:
+        warnings.append(CARTESIAN_JOB_WARNINGS[job])
+    if options.basis not in BASES:
+        warnings.append(
+            f"The basis set {options.basis} is not in the list of this plugin. "
+            "It must have this name in the GENBAS file of the job."
+        )
+    return warnings
 
 
 def build_keywords(options):
@@ -298,9 +310,10 @@ def build_keywords(options):
         raise CfourError(
             f"Unknown method {options.method!r}; supported: {', '.join(METHODS)}"
         )
-    if options.basis not in BASES:
+    if not re.fullmatch(r"[A-Za-z0-9*+_.-]+", str(options.basis)):
         raise CfourError(
-            f"Unknown basis {options.basis!r}; supported: {', '.join(BASES)}"
+            f"Unknown basis {options.basis!r}: a basis set is one word of "
+            "letters, digits and * + - _ ."
         )
     if isinstance(options.charge, bool) or not isinstance(options.charge, int):
         raise CfourError(f"Charge must be an integer, got {options.charge!r}")
@@ -322,6 +335,11 @@ def build_keywords(options):
         reference = str(reference).upper()
         if reference not in REFERENCES:
             raise CfourError(f"Reference must be one of {REFERENCES}, got {options.reference!r}")
+        if reference == "RHF" and options.multiplicity > 1:
+            raise CfourError(
+                "REFERENCE=RHF is for closed shells. Choose UHF or ROHF for "
+                f"multiplicity {options.multiplicity}"
+            )
     elif options.multiplicity > 1:
         # Open-shell default: unrestricted Hartree-Fock reference.
         reference = "UHF"
@@ -479,6 +497,17 @@ def _format_keyword_section(keywords, width=78):
     return "\n".join(lines)
 
 
+def _check_electron_count(atoms, options):
+    """Refuse a multiplicity that the electrons cannot have."""
+    electrons = sum(_ELEMENTS.index(a.symbol) + 1 for a in atoms) - options.charge
+    unpaired = options.multiplicity - 1
+    if electrons < 0 or unpaired > electrons or (electrons - unpaired) % 2:
+        raise CfourError(
+            f"Multiplicity {options.multiplicity} is not possible with "
+            f"{electrons} electrons (charge {options.charge})"
+        )
+
+
 def generate_zmat(atoms, options=None):
     """Generate the full text of a CFOUR ``ZMAT`` file.
 
@@ -496,6 +525,9 @@ def generate_zmat(atoms, options=None):
     if not atoms:
         raise CfourError("At least one atom is required")
 
+    keywords = build_keywords(options)
+    _check_electron_count(atoms, options)
+
     title = " ".join(str(options.title).splitlines()).strip()
     if not title:
         title = "CFOUR calculation"
@@ -506,7 +538,7 @@ def generate_zmat(atoms, options=None):
     # CFOUR reads atoms until a blank line; without it the keyword section
     # would be read as one more atom.  The file also ends with a blank line.
     lines.append("")
-    lines.append(_format_keyword_section(build_keywords(options)))
+    lines.append(_format_keyword_section(keywords))
     lines.append("")
     return "\n".join(lines) + "\n"
 

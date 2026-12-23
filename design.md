@@ -134,10 +134,22 @@ themselves are documented in the official keyword list, so the
 generator emits them for `opt`/`freq` jobs, but:
 
 * `job_warnings()` returns the caveat text for `opt`/`freq` jobs;
-* the dialog shows the caveat whenever an opt/freq job is selected;
+* the dialog shows the caveat whenever an opt/freq job is selected.
+  It says plainly that the optimization cannot run: the keyword list
+  allows optimizations only for `COORDINATES=INTERNAL` and `XYZ2INT`;
 * users who need the calculation exactly as documented in the manual
   should combine the generated keywords with a Z-matrix geometry
   section (this plugin does not invent a Z-matrix conversion).
+
+## Checks
+
+* The dialog has no example molecule: without a readable 3D molecule it
+  shows the reason and does not save. It reads the molecule again when it
+  becomes active, from the menu and before saving.
+* Charge and multiplicity must fit the electron count, and
+  `REFERENCE=RHF` needs multiplicity 1.
+* A basis set outside the list is written as typed (one word), with a
+  remark that `GENBAS` must contain it.
 
 ## Excluded / unverified items
 

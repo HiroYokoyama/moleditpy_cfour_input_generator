@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -32,7 +33,6 @@ from . import PLUGIN_NAME, PLUGIN_VERSION, find_job_manager
 from .generator import (
     ABCDTYPES,
     BASES,
-    CARTESIAN_JOB_WARNING,
     CC_PROGRAMS,
     FD_CALCTYPES,
     FREQ_MODES,
@@ -40,10 +40,10 @@ from .generator import (
     METHODS,
     PROPS,
     REFERENCES,
-    Atom,
     CfourError,
     CfourOptions,
     generate_zmat,
+    job_warnings,
 )
 
 _JOB_ITEMS = [
@@ -67,27 +67,27 @@ class CfourInputDialog(QDialog):
     _saved_preview = None  # the preview text when it was written
 
     def __init__(self, parent=None, atoms=None, filename=None, charge=0,
-                 multiplicity=1, settings=None):
+                 multiplicity=1, settings=None, read_editor=None):
         super().__init__(parent)
         self.setWindowTitle(f"{PLUGIN_NAME} v{PLUGIN_VERSION}")
         self.resize(680, 760)
         self.setSizeGripEnabled(True)
+        self._read_editor = read_editor
+        self._loaded_state = None
+        self._problem = "No molecule is loaded"
+        if read_editor is not None:
+            self._loaded_state = read_editor()
+            atoms, self._problem, (charge, multiplicity), _ = self._loaded_state
         self._atoms = list(atoms or [])
         self.filename = filename
         self._quiet_save = False
 
         layout = QVBoxLayout(self)
 
-        if self._atoms:
-            info = QLabel(f"Current molecule: {len(self._atoms)} atom(s)")
-        else:
-            info = QLabel("No molecule is loaded — the preview uses a water example.")
-            self._atoms = [
-                Atom("O", 0.0, 0.0, 0.0),
-                Atom("H", 0.757, 0.586, 0.0),
-                Atom("H", -0.757, 0.586, 0.0),
-            ]
-        layout.addWidget(info)
+        self.info_label = QLabel()
+        self.info_label.setWordWrap(True)
+        self._show_info()
+        layout.addWidget(self.info_label)
 
         # --- Calculation settings ---
         calc_group = QGroupBox("Calculation Settings")
@@ -219,8 +219,8 @@ class CfourInputDialog(QDialog):
         freq_form.addRow("FD_PROJECT:", self.fd_project_combo)
         layout.addWidget(self.freq_group)
 
-        # --- Documented Cartesian caveat (opt/freq jobs) ---
-        self.warning_label = QLabel(CARTESIAN_JOB_WARNING)
+        # --- Remarks that do not stop the job ---
+        self.warning_label = QLabel()
         self.warning_label.setWordWrap(True)
         self.warning_label.setStyleSheet("color: #b58900;")
         layout.addWidget(self.warning_label)
@@ -323,7 +323,47 @@ class CfourInputDialog(QDialog):
         job = self.job_combo.currentData()
         self.opt_group.setEnabled(job == "opt")
         self.freq_group.setEnabled(job == "freq")
-        self.warning_label.setVisible(job in ("opt", "freq"))
+
+    # -- molecule -----------------------------------------------------
+    def _show_info(self, gone=""):
+        if gone:
+            text = f"{gone}. The input still has the earlier molecule."
+        elif self._atoms:
+            text = f"Current molecule: {len(self._atoms)} atom(s)"
+        else:
+            text = self._problem
+        self.info_label.setText(text)
+        self.info_label.setStyleSheet("color: #b35900;" if gone else "")
+
+    def follow_molecule(self):
+        """Take over the editor's molecule if it is not the one shown any more.
+
+        Nothing tells the dialog about an edit in the main window, so this
+        runs when the window becomes active, from the menu and before saving.
+        """
+        if self._read_editor is None:
+            return
+        state = self._read_editor()
+        atoms, problem, (charge, multiplicity), signature = state
+        if self._atoms and not atoms:
+            self._show_info(gone=problem)
+            return
+        if state != self._loaded_state:
+            # A charge typed for these atoms outlives a moved atom.
+            if signature != self._loaded_state[3]:
+                self.charge_spin.setValue(charge)
+                self.mult_spin.setValue(multiplicity)
+            self._atoms, self._problem = list(atoms), problem
+            self._loaded_state = state
+            self._refresh()
+        self._show_info()
+
+    def event(self, event):
+        """Coming back from the main window: show the molecule as it is now."""
+        handled = super().event(event)
+        if event.type() == QEvent.Type.WindowActivate and self.isVisible():
+            self.follow_molecule()
+        return handled
 
     # -- generation ---------------------------------------------------
     def current_options(self):
@@ -331,7 +371,7 @@ class CfourInputDialog(QDialog):
         return CfourOptions(
             title=self.title_edit.text(),
             method=self.method_combo.currentText(),
-            basis=self.basis_combo.currentText(),
+            basis=self.basis_combo.currentText().strip(),
             job=self.job_combo.currentData() or "sp",
             charge=self.charge_spin.value(),
             multiplicity=self.mult_spin.value(),
@@ -360,19 +400,28 @@ class CfourInputDialog(QDialog):
         )
 
     def _refresh(self):
+        options = self.current_options()
+        warnings = job_warnings(options)
+        self.warning_label.setText("\n".join(warnings))
+        self.warning_label.setVisible(bool(warnings))
         try:
-            text = generate_zmat(self._atoms, self.current_options())
+            if not self._atoms:
+                raise CfourError(self._problem)
+            text = generate_zmat(self._atoms, options)
         except CfourError as exc:
             self._generation_error = str(exc)
             self.preview.setPlainText(f"Cannot generate input:\n{exc}")
             self.save_button.setEnabled(False)
+            self.submit_button.setEnabled(False)
             return
         self._generation_error = None
         self.save_button.setEnabled(True)
+        self.submit_button.setEnabled(True)
         self.preview.setPlainText(text)
 
     # -- save / submit --------------------------------------------------
     def save_file(self):
+        self.follow_molecule()
         if getattr(self, "_generation_error", None):
             QMessageBox.warning(self, "Invalid CFOUR input", self._generation_error)
             return
@@ -406,6 +455,7 @@ class CfourInputDialog(QDialog):
 
     def submit_to_cluster(self):
         """Hand the saved input to Job Manager. Saves first when needed."""
+        self.follow_molecule()
         if not self._saved_is_current():
             self._quiet_save = True
             try:
