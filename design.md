@@ -43,7 +43,7 @@ For Cartesian input ("Use Of Cartesian Coordinates" page):
 | Keyword | Values emitted | Source |
 |---|---|---|
 | `*CFOUR(...)` section | — | "Input File ZMAT"; "Cfour Keyword Section" (current spelling; older texts use `*ACES2`) |
-| `COORD` | `CARTESIAN` | "Use Of Cartesian Coordinates" |
+| `COORD` | `CARTESIAN` (single points), `INTERNAL` | "Use Of Cartesian Coordinates"; keyword list (`COORDINATES` entry) |
 | `UNITS` | `ANGSTROM` (default), `BOHR` | Keyword list (`UNITS` entry); "Use Of Cartesian Coordinates" |
 | `CHARGE` | integer, default 0 | Keyword list (`CHARGE` entry); CFOUR paper example (`CHARGE=-1`) |
 | `MULTIPLICITY` | integer ≥ 1, default 1 | Keyword list (`MULTIPLICITY` entry); official example input `ZMAT.NH2_NX` (`MULTIPLICITY=2`) |
@@ -117,29 +117,25 @@ ANO/WMR: `WMR`, `ANO0`, `ANO1`, `ANO2`, `ANO-RCC`.
 | `FD_STEPSIZE` | integer, default 5 (units of 10^-4 amu^0.5 bohr) | Keyword list |
 | `FD_PROJECT` | `ON` (default) / `OFF` | Keyword list |
 
-## Documented caveat (Cartesian input with opt/freq jobs)
+## Z-matrix of optimizations and frequencies
 
-The "Use Of Cartesian Coordinates" page states:
+The "Use Of Cartesian Coordinates" page allows only single-point
+calculations with Cartesian input, and an optimization is started by the
+`*`-marked variables of a Z-matrix ("Geometry Optimization" page). `opt`
+and `freq` jobs are therefore written with `COORD=INTERNAL` and a Z-matrix
+(`zmatrix.py`), following the "Molecular Geometry Input" page:
 
-> "The use of Cartesian coordinates within CFOUR is of limited value,
-> as so far only **single-point calculations** can be performed with
-> this type of input."
+* the atoms keep their order; fields are separated by one space;
+* variable names have at most three characters (`R12`, `A12`, `D12`);
+* bond angles near 0 and 180 degrees are not allowed: a dummy atom `X`,
+  1 away and at 90 degrees, is added at a linear group. Its variables are
+  never optimized;
+* the dihedral of the third atom is fixed when a dummy atom defines it,
+  because it only turns the plane. 3N-6 variables have a star;
+* a blank line ends the geometry, the variables follow as `NAME=value`.
 
-Geometry optimizations are documented as being triggered by
-`*`-marked variables in an internal-coordinate Z-matrix
-("Geometry Optimization" / "Molecular Geometry Input" pages; the
-CFOUR paper likewise notes the Z-matrix is "currently mandatory for
-geometry optimizations"). The `GEO_*`, `VIB` and `FD_*` keywords
-themselves are documented in the official keyword list, so the
-generator emits them for `opt`/`freq` jobs, but:
-
-* `job_warnings()` returns the caveat text for `opt`/`freq` jobs;
-* the dialog shows the caveat whenever an opt/freq job is selected.
-  It says plainly that the optimization cannot run: the keyword list
-  allows optimizations only for `COORDINATES=INTERNAL` and `XYZ2INT`;
-* users who need the calculation exactly as documented in the manual
-  should combine the generated keywords with a Z-matrix geometry
-  section (this plugin does not invent a Z-matrix conversion).
+Equal coordinates of a symmetric molecule keep separate names. The input
+was not tested in a CFOUR run, which the dialog says.
 
 ## Checks
 
@@ -172,9 +168,8 @@ generator emits them for `opt`/`freq` jobs, but:
   instead.
 * **DFT methods** — CFOUR is a wave-function (HF/MP2/CC) program;
   no DFT `CALC` values exist in the verified scope. Not offered.
-* **Z-matrix (internal coordinates) generation**, including
-  `*`-marked optimization variables, dummy atoms (`X`) and ghost
-  atoms (`GH`) — out of scope (see the Cartesian caveat above).
+* **Ghost atoms (`GH`)** — they need `BASIS=SPECIAL`. A molecule with ghost
+  atoms from the XYZ Editor is refused.
 * **`BASIS=SPECIAL` / `BASIS=EVEN_TEMPERED`** and GENBAS authoring —
   documented but out of scope. Note that a CFOUR run needs the
   `GENBAS` basis-set file next to `ZMAT` ("Running Cfour" page);

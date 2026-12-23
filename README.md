@@ -29,7 +29,8 @@ live preview of the complete input before you save.
   `FROZEN_CORE`, `SYMMETRY`, `SPHERICAL`
 - **Convergence & resources** — `SCF_CONV` / `SCF_MAXCYC`, `CC_CONV` /
   `CC_MAXCYC`, `LINEQ_CONV`, `ABCDTYPE`, `CC_PROGRAM`, `MEMORY_SIZE`
-- **Geometry** — Cartesian coordinates (`COORD=CARTESIAN`), Angström
+- **Geometry** — Cartesian coordinates for single points, a Z-matrix for
+  optimizations and frequencies, Angström
   (Bohr available at generator level)
 
 Every keyword spelling was verified against the official CFOUR
@@ -37,13 +38,11 @@ documentation — see [design.md](design.md) for the verified keyword
 table, sources, excluded items, and how this plugin follows the
 conventions of the other (non-Pro) MoleditPy input generators.
 
-> **Cartesian caveat.** The CFOUR documentation states that with
-> Cartesian coordinates only single-point calculations can be
-> performed, and that geometry optimizations need a Z-matrix with
-> `*`-marked variables. The optimization input written by this plugin
-> therefore does not run as it is, and the frequency input may not:
-> replace the geometry section by a Z-matrix. The dialog says so for
-> those jobs.
+Single points use Cartesian coordinates. CFOUR accepts them for
+single-point calculations only, so optimizations and frequencies get a
+Z-matrix, with `*`-marked variables for an optimization and dummy atoms
+(`X`) for linear groups. The conversion was checked against the manual
+and by rebuilding the coordinates, not with a CFOUR run.
 
 ## Install
 

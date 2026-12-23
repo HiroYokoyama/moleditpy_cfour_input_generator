@@ -29,7 +29,7 @@ def test_dialog_preview_is_a_zmat(app):
     assert "*CFOUR(" in text
     assert "COORD=CARTESIAN" in text
     assert "CALC=CCSD(T)" in text  # dialog default method
-    assert dialog.windowTitle() == "CFOUR Input Generator v0.1.3"
+    assert dialog.windowTitle() == "CFOUR Input Generator v0.2.0"
     # Single-point is the default job: opt/freq groups disabled, no warning.
     assert not dialog.opt_group.isEnabled()
     assert not dialog.freq_group.isEnabled()
@@ -238,3 +238,12 @@ def test_unlisted_basis_can_be_typed(app):
     assert dialog.save_button.isEnabled()
     assert "GENBAS" in dialog.warning_label.text()
     dialog.close()
+
+
+def test_ghost_atom_is_refused(open_with):
+    ghost = _Atom("H", 1)
+    ghost.HasProp = lambda name: name == "custom_symbol"
+    ghost.GetProp = lambda name: "H:"
+    atoms, problem = plugin.read_atoms(_Molecule([ghost, _Atom("F", 9)], (0.0, 0.92)))
+    assert atoms == []
+    assert "ghost atoms" in problem

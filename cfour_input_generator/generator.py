@@ -8,25 +8,20 @@ file (``ZMAT``):
   format (keyword ``COORD=CARTESIAN``)
 * the keyword section, introduced by ``*CFOUR(`` and closed by ``)``
 
-There is no variables/constants section: Cartesian input uses no
-Z-matrix variables, so that section is empty and is omitted.
+Cartesian input uses no Z-matrix variables, so the section of variables
+is omitted.
 
 Only keyword spellings verified against the official CFOUR
 documentation (https://cfour.uni-mainz.de/cfour/) are emitted; see
 ``design.md`` for the verified keyword table and the list of excluded
 items.
 
-Cartesian caveat: the CFOUR documentation ("Use Of Cartesian
-Coordinates") states that with Cartesian input "only single-point
-calculations can be performed", and geometry optimizations are
-documented as being triggered by ``*``-marked variables of an
-internal-coordinate Z-matrix.  The optimization and frequency keywords
-themselves (``GEO_METHOD``/``GEO_CONV``/…, ``VIBRATION``/``VIB``,
-``FD_*``) are documented in the official keyword list, so this
-generator emits them for ``opt``/``freq`` jobs — but
-:func:`job_warnings` reports the documented Cartesian caveat for
-those jobs, and the plugin dialog displays it.  The geometry section
-has to be replaced by a Z-matrix before such a job is run.
+Optimizations and frequencies: the CFOUR documentation ("Use Of
+Cartesian Coordinates") allows only single-point calculations with
+Cartesian input, and an optimization is started by the ``*``-marked
+variables of a Z-matrix.  For ``opt`` and ``freq`` jobs the geometry is
+therefore written as a Z-matrix (see :mod:`.zmatrix`) with its section of
+variables.
 """
 
 from __future__ import annotations
@@ -35,10 +30,11 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from .zmatrix import ZMatrixError, zmatrix
+
 __all__ = [
     "Atom",
     "BASES",
-    "CARTESIAN_JOB_WARNINGS",
     "CfourError",
     "CfourOptions",
     "CfourRestrictionError",
@@ -47,6 +43,7 @@ __all__ = [
     "METHODS",
     "PROPS",
     "REFERENCES",
+    "ZMATRIX_NOTE",
     "build_keywords",
     "generate_zmat",
     "job_warnings",
@@ -60,9 +57,7 @@ class CfourError(ValueError):
 class CfourRestrictionError(CfourError):
     """Deprecated: kept for API compatibility.
 
-    Earlier versions raised this for opt/freq jobs; those jobs are now
-    generated (with the documented Cartesian caveat reported by
-    :func:`job_warnings`).
+    Earlier versions raised this for opt/freq jobs.
     """
 
 
@@ -164,20 +159,13 @@ MEM_UNITS = ["INTEGERWORDS", "kB", "MB", "GB", "TB"]
 
 _UNITS = ["ANGSTROM", "BOHR"]
 
-#: What the documentation says about opt/freq jobs with Cartesian input.
-CARTESIAN_JOB_WARNINGS = {
-    "opt": (
-        "CFOUR cannot optimize a geometry with this input: optimizations need "
-        "a Z-matrix with *-marked variables, and Cartesian coordinates "
-        "(COORD=CARTESIAN) are for single-point calculations. Replace the "
-        "geometry section by a Z-matrix before running the job."
-    ),
-    "freq": (
-        "The CFOUR manual allows only single-point calculations with Cartesian "
-        "coordinates (COORD=CARTESIAN), so this frequency job may not run. "
-        "Replace the geometry section by a Z-matrix to be sure."
-    ),
-}
+#: Remark on the Z-matrix of an optimization or frequency job.
+ZMATRIX_NOTE = (
+    "The geometry is written as a Z-matrix, because CFOUR accepts Cartesian "
+    "coordinates for single-point calculations only. X is a dummy atom for a "
+    "linear group. Every coordinate has a variable of its own; check the first "
+    "output, as this conversion was not tested with CFOUR itself."
+)
 
 #: Element symbols in the order of their atomic numbers.
 _ELEMENTS = (
@@ -293,9 +281,8 @@ def _normalize_job(job):
 def job_warnings(options):
     """Remarks on the requested job that do not stop it (see design.md)."""
     warnings = []
-    job = _normalize_job(options.job)
-    if job in CARTESIAN_JOB_WARNINGS:
-        warnings.append(CARTESIAN_JOB_WARNINGS[job])
+    if _normalize_job(options.job) != "sp":
+        warnings.append(ZMATRIX_NOTE)
     if options.basis not in BASES:
         warnings.append(
             f"The basis set {options.basis} is not in the list of this plugin. "
@@ -389,7 +376,7 @@ def build_keywords(options):
     keywords = [
         f"CALC={METHODS[options.method]}",
         f"BASIS={options.basis}",
-        "COORD=CARTESIAN",
+        "COORD=CARTESIAN" if job == "sp" else "COORD=INTERNAL",
         f"UNITS={units}",
     ]
     if options.charge != 0:
@@ -514,12 +501,11 @@ def generate_zmat(atoms, options=None):
     ``atoms`` is a sequence of :class:`Atom` (or dicts / tuples that can
     be converted).  Jobs: ``sp`` (single point), ``opt`` (geometry
     optimization via GEO_* keywords) and ``freq`` (harmonic frequencies
-    via VIB/FD_* keywords).  For ``opt``/``freq`` see the documented
-    Cartesian caveat reported by :func:`job_warnings`.
+    via VIB/FD_* keywords).  ``opt`` and ``freq`` get a Z-matrix.
     """
     if options is None:
         options = CfourOptions()
-    _normalize_job(options.job)  # validate early
+    job = _normalize_job(options.job)  # validate early
 
     atoms = [_coerce_atom(a) for a in atoms]
     if not atoms:
@@ -533,8 +519,16 @@ def generate_zmat(atoms, options=None):
         title = "CFOUR calculation"
 
     lines = [title]
-    for atom in atoms:
-        lines.append(f"{atom.symbol} {atom.x:.8f} {atom.y:.8f} {atom.z:.8f}")
+    if job == "sp":
+        lines += [f"{a.symbol} {a.x:.8f} {a.y:.8f} {a.z:.8f}" for a in atoms]
+    else:
+        try:
+            geometry, variables = zmatrix(
+                [(a.symbol, a.x, a.y, a.z) for a in atoms], optimize=job == "opt"
+            )
+        except ZMatrixError as exc:
+            raise CfourError(str(exc)) from exc
+        lines += [*geometry, "", *variables]
     # CFOUR reads atoms until a blank line; without it the keyword section
     # would be read as one more atom.  The file also ends with a blank line.
     lines.append("")
