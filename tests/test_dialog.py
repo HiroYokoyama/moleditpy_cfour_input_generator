@@ -23,7 +23,7 @@ def test_dialog_preview_is_a_zmat(app):
     assert "*CFOUR(" in text
     assert "COORD=CARTESIAN" in text
     assert "CALC=CCSD(T)" in text  # dialog default method
-    assert dialog.windowTitle() == "CFOUR Input Generator v0.1.1"
+    assert dialog.windowTitle() == "CFOUR Input Generator v0.1.2"
     # Single-point is the default job: opt/freq groups disabled, no warning.
     assert not dialog.opt_group.isEnabled()
     assert not dialog.freq_group.isEnabled()

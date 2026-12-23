@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moleditpy-cfour-input-generator"
-version = "0.1.1"
+version = "0.1.2"
 description = "CFOUR input generator plugin for MoleditPy"
 readme = "README.md"
 license = { text = "LGPL-3.0-or-later" }

@@ -28,10 +28,13 @@ For Cartesian input ("Use Of Cartesian Coordinates" page):
 * coordinates are in Angström by default; atomic units are invoked
   by `UNITS=BOHR`;
 * there are no Z-matrix variables, so the variables/constants section
-  of a Z-matrix ZMAT is empty and is omitted (the keyword section
-  follows the geometry directly, as in the Cartesian example inputs
-  distributed with CFOUR, e.g. the displaced-geometry files on the
-  finite-difference frequency page, which use `COORD=CARTESIAN`).
+  of a Z-matrix ZMAT is empty and is omitted;
+* a blank line ends the list of atoms and must stand before
+  `*CFOUR(`: "The end of the first part of the Z-matrix is indicated
+  by a blank line" ("Molecular Geometry Input" page). The
+  displaced-geometry example (`zmat005`, `COORD=CARTESIAN`) on the
+  finite-difference frequency page has this line too. The generator
+  also ends the file with a blank line.
 
 ## Verified keyword table
 
