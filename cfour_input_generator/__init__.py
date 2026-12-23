@@ -5,7 +5,7 @@ import logging
 import os
 
 PLUGIN_NAME = "CFOUR Input Generator"
-PLUGIN_VERSION = "0.1.2"
+PLUGIN_VERSION = "0.1.3"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Generates input files (ZMAT) for CFOUR (Coupled-Cluster techniques "
@@ -90,31 +90,35 @@ def _atom_from_obj(obj):
 
 
 def atoms_from_molecule(molecule):
-    """Extract generator Atoms from a host molecule object (best effort).
+    """Extract generator Atoms from a host molecule object, [] if it cannot be read."""
+    return read_atoms(molecule)[0]
+
+
+def read_atoms(molecule):
+    """Return (atoms, problem) of a host molecule; problem says why it has none.
 
     Handles RDKit molecules (``mw.current_mol`` / the usual
     ``context.current_molecule``) as well as simple objects/dicts with
     an ``atoms`` sequence.
     """
     if molecule is None:
-        return []
+        return [], "No molecule is loaded"
     if hasattr(molecule, "GetAtoms") and hasattr(molecule, "GetConformer"):
+        count = getattr(molecule, "GetNumConformers", None)
+        if count is not None and count() == 0:
+            return [], "The molecule has no 3D structure"
         try:
-            return _atoms_from_rdkit(molecule)
-        except Exception as exc:  # no 3D conformer yet, etc.
+            return _atoms_from_rdkit(molecule), ""
+        except Exception as exc:  # dummy atom, etc.
             logging.warning("%s: could not read RDKit molecule: %s", PLUGIN_NAME, exc)
-            return []
+            return [], f"The molecule cannot be used: {exc}"
     raw_atoms = getattr(molecule, "atoms", None)
     if raw_atoms is None and isinstance(molecule, dict):
         raw_atoms = molecule.get("atoms")
-    if raw_atoms is None:
-        return []
-    atoms = []
-    for obj in raw_atoms:
-        atom = _atom_from_obj(obj)
-        if atom is not None:
-            atoms.append(atom)
-    return atoms
+    atoms = [_atom_from_obj(obj) for obj in raw_atoms or ()]
+    if None in atoms:
+        return [], "The molecule has an atom that cannot be read"
+    return atoms, "" if atoms else "The molecule has no atoms"
 
 
 def molecule_state(molecule):
@@ -157,6 +161,23 @@ def _get_molecule(mw):
     return getattr(mw, "current_mol", None)
 
 
+def _charge_signature(molecule):
+    """What the charge and multiplicity of the molecule are derived from."""
+    if molecule is None or not hasattr(molecule, "GetAtoms"):
+        return None
+    return tuple(
+        (a.GetAtomicNum(), a.GetFormalCharge(), a.GetNumRadicalElectrons())
+        for a in molecule.GetAtoms()
+    )
+
+
+def _read_editor(mw):
+    """Atoms, problem, (charge, multiplicity) and signature of the editor's molecule."""
+    molecule = _get_molecule(mw)
+    atoms, problem = read_atoms(molecule)
+    return atoms, problem, molecule_state(molecule), _charge_signature(molecule)
+
+
 # ----------------------------------------------------------------------
 # Settings persistence (settings.json next to the package, CP2K style)
 # ----------------------------------------------------------------------
@@ -197,21 +218,18 @@ def _open_dialog(mw):
         except Exception:  # host API guard
             existing = None
         if existing is not None and existing.isVisible():
+            # Raising an active window is no event that would make it look.
+            existing.follow_molecule()
             existing.raise_()
             existing.activateWindow()
             return existing
 
     from .dialog import CfourInputDialog
 
-    molecule = _get_molecule(mw)
-    charge, multiplicity = molecule_state(molecule)
     dialog = CfourInputDialog(
         parent=mw,
-        atoms=atoms_from_molecule(molecule),
-        filename=getattr(mw, "current_file_path", None),
-        charge=charge,
-        multiplicity=multiplicity,
         settings=current_settings,
+        read_editor=lambda: _read_editor(mw),
     )
 
     def _persist():

@@ -39,12 +39,11 @@ conventions of the other (non-Pro) MoleditPy input generators.
 
 > **Cartesian caveat.** The CFOUR documentation states that with
 > Cartesian coordinates only single-point calculations can be
-> performed, and that geometry optimizations are documented for
-> Z-matrix input with `*`-marked variables. The optimization and
-> frequency keywords emitted by this plugin follow the official
-> keyword list, and the dialog shows this caveat for those jobs; for
-> a calculation exactly as documented in the manual, combine the
-> generated keywords with a Z-matrix geometry section.
+> performed, and that geometry optimizations need a Z-matrix with
+> `*`-marked variables. The optimization input written by this plugin
+> therefore does not run as it is, and the frequency input may not:
+> replace the geometry section by a Z-matrix. The dialog says so for
+> those jobs.
 
 ## Install
 

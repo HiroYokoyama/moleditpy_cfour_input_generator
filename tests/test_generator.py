@@ -38,7 +38,7 @@ def test_golden_ccsdt_charged_with_convergence():
             title="Water CCSD(T)/cc-pVTZ",
             method="CCSD(T)",
             basis="cc-pVTZ",
-            charge=-1,
+            charge=-2,
             scf_conv=10,
             cc_conv=9,
         ),
@@ -49,7 +49,7 @@ def test_golden_ccsdt_charged_with_convergence():
         "H 0.75700000 0.58600000 0.00000000\n"
         "H -0.75700000 0.58600000 0.00000000\n"
         "\n"
-        "*CFOUR(CALC=CCSD(T),BASIS=cc-pVTZ,COORD=CARTESIAN,UNITS=ANGSTROM,CHARGE=-1\n"
+        "*CFOUR(CALC=CCSD(T),BASIS=cc-pVTZ,COORD=CARTESIAN,UNITS=ANGSTROM,CHARGE=-2\n"
         " SCF_CONV=10,CC_CONV=9)\n"
         "\n"
     )
@@ -106,7 +106,7 @@ def test_keyword_section_wraps_and_closes():
             method="CCSD(T)",
             basis="AUG-PVTZ",
             charge=-2,
-            multiplicity=2,
+            multiplicity=3,
             reference="ROHF",
             scf_conv=12,
             cc_conv=11,
@@ -120,7 +120,7 @@ def test_keyword_section_wraps_and_closes():
         "CALC=CCSD(T)",
         "BASIS=AUG-PVTZ",
         "CHARGE=-2",
-        "MULTIPLICITY=2",
+        "MULTIPLICITY=3",
         "REFERENCE=ROHF",
         "SCF_CONV=12",
         "CC_CONV=11",
@@ -347,3 +347,37 @@ def test_golden_opt_and_freq():
     assert text.splitlines()[-2] == (
         "*CFOUR(CALC=MP2,BASIS=PVDZ,COORD=CARTESIAN,UNITS=ANGSTROM,VIB=FINDIF)"
     )
+
+
+@pytest.mark.parametrize(
+    "charge, multiplicity", [(0, 2), (1, 1), (10, 3), (11, 2), (0, 13)]
+)
+def test_impossible_multiplicity_is_refused(charge, multiplicity):
+    with pytest.raises(CfourError, match="is not possible with"):
+        generate_zmat(WATER, CfourOptions(charge=charge, multiplicity=multiplicity))
+
+
+def test_electrons_are_counted_with_the_atomic_numbers():
+    # Radium has 88 electrons, plutonium 94.
+    for symbol in ("Ra", "Pu"):
+        generate_zmat([(symbol, 0, 0, 0)], CfourOptions(charge=88))
+
+
+def test_rhf_reference_is_refused_for_open_shells():
+    with pytest.raises(CfourError, match="REFERENCE=RHF"):
+        build_keywords(CfourOptions(multiplicity=3, reference="RHF"))
+    assert "REFERENCE=RHF" in build_keywords(CfourOptions(reference="RHF"))
+
+
+def test_basis_outside_the_list_is_written_with_a_remark():
+    options = CfourOptions(basis="PWCVTZ")
+    assert "BASIS=PWCVTZ" in build_keywords(options)
+    assert "GENBAS" in job_warnings(options)[0]
+    for basis in ("", "two words", "PVDZ,CHARGE=1"):
+        with pytest.raises(CfourError, match="Unknown basis"):
+            build_keywords(CfourOptions(basis=basis))
+
+
+def test_optimization_warning_says_that_it_cannot_run():
+    assert "cannot optimize" in job_warnings(CfourOptions(job="opt"))[0]
+    assert "may not run" in job_warnings(CfourOptions(job="freq"))[0]
