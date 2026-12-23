@@ -28,7 +28,7 @@ class FakeContext:
 
 def test_plugin_metadata():
     assert plugin.PLUGIN_NAME == "CFOUR Input Generator"
-    assert plugin.PLUGIN_VERSION == "0.1.1"
+    assert plugin.PLUGIN_VERSION == "0.1.2"
     assert plugin.PLUGIN_AUTHOR == "HiroYokoyama"
     assert plugin.PLUGIN_CATEGORY == "Export"
     assert plugin.PLUGIN_TAGS == ["DFT", "Generator"]

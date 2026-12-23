@@ -25,7 +25,9 @@ def test_golden_single_point_hf_sto3g():
         "O 0.00000000 0.00000000 0.00000000\n"
         "H 0.75700000 0.58600000 0.00000000\n"
         "H -0.75700000 0.58600000 0.00000000\n"
+        "\n"
         "*CFOUR(CALC=SCF,BASIS=STO-3G,COORD=CARTESIAN,UNITS=ANGSTROM)\n"
+        "\n"
     )
 
 
@@ -46,9 +48,27 @@ def test_golden_ccsdt_charged_with_convergence():
         "O 0.00000000 0.00000000 0.00000000\n"
         "H 0.75700000 0.58600000 0.00000000\n"
         "H -0.75700000 0.58600000 0.00000000\n"
+        "\n"
         "*CFOUR(CALC=CCSD(T),BASIS=cc-pVTZ,COORD=CARTESIAN,UNITS=ANGSTROM,CHARGE=-1\n"
         " SCF_CONV=10,CC_CONV=9)\n"
+        "\n"
     )
+
+
+@pytest.mark.parametrize("job", ["sp", "opt", "freq"])
+@pytest.mark.parametrize("atoms", [WATER[:1], WATER])
+def test_blank_line_ends_the_atom_list(job, atoms):
+    # CFOUR reads atoms until the first blank line, so the keyword section
+    # must come after one, for every job and any number of atoms.
+    lines = generate_zmat(atoms, CfourOptions(job=job)).split("\n")
+    end = lines.index("")
+    assert len(lines[1:end]) == len(atoms)
+    assert not any("*CFOUR" in line for line in lines[:end])
+    assert lines[end + 1].startswith("*CFOUR(")
+    # The keyword section is one block and a blank line ends the file.
+    assert "" not in lines[end + 1:-2]
+    assert lines[-3].endswith(")")
+    assert lines[-2:] == ["", ""]
 
 
 def test_open_shell_defaults_to_uhf():
@@ -92,7 +112,7 @@ def test_keyword_section_wraps_and_closes():
             cc_conv=11,
         ),
     )
-    section = text.splitlines()[-2:]
+    section = text.splitlines()[-3:-1]
     joined = "".join(line.strip() for line in section)
     assert joined.startswith("*CFOUR(")
     assert joined.endswith(")")
@@ -317,13 +337,13 @@ def test_golden_opt_and_freq():
     text = generate_zmat(WATER, CfourOptions(
         title="Water opt", method="HF", basis="DZ", job="opt", geo_conv=6,
     ))
-    assert text.splitlines()[-2:] == [
+    assert text.splitlines()[-3:-1] == [
         "*CFOUR(CALC=SCF,BASIS=DZ,COORD=CARTESIAN,UNITS=ANGSTROM,GEO_METHOD=NR",
         " GEO_CONV=6)",
     ]
     text = generate_zmat(WATER, CfourOptions(
         title="Water freq", method="MP2", basis="PVDZ", job="freq",
     ))
-    assert text.splitlines()[-1] == (
+    assert text.splitlines()[-2] == (
         "*CFOUR(CALC=MP2,BASIS=PVDZ,COORD=CARTESIAN,UNITS=ANGSTROM,VIB=FINDIF)"
     )

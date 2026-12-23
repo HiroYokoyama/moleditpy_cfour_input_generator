@@ -503,7 +503,11 @@ def generate_zmat(atoms, options=None):
     lines = [title]
     for atom in atoms:
         lines.append(f"{atom.symbol} {atom.x:.8f} {atom.y:.8f} {atom.z:.8f}")
+    # CFOUR reads atoms until a blank line; without it the keyword section
+    # would be read as one more atom.  The file also ends with a blank line.
+    lines.append("")
     lines.append(_format_keyword_section(build_keywords(options)))
+    lines.append("")
     return "\n".join(lines) + "\n"
 
 

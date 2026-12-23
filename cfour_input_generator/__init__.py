@@ -5,7 +5,7 @@ import logging
 import os
 
 PLUGIN_NAME = "CFOUR Input Generator"
-PLUGIN_VERSION = "0.1.1"
+PLUGIN_VERSION = "0.1.2"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Generates input files (ZMAT) for CFOUR (Coupled-Cluster techniques "
