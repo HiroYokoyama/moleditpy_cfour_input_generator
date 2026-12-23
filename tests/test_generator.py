@@ -1,5 +1,8 @@
 """Golden and validation tests for the pure-Python CFOUR generator."""
 
+import itertools
+
+import numpy as np
 import pytest
 
 from cfour_input_generator.generator import (
@@ -10,6 +13,7 @@ from cfour_input_generator.generator import (
     generate_zmat,
     job_warnings,
 )
+from cfour_input_generator.zmatrix import zmatrix
 
 WATER = [
     Atom("O", 0.0, 0.0, 0.0),
@@ -60,10 +64,14 @@ def test_golden_ccsdt_charged_with_convergence():
 def test_blank_line_ends_the_atom_list(job, atoms):
     # CFOUR reads atoms until the first blank line, so the keyword section
     # must come after one, for every job and any number of atoms.
+    if job != "sp" and len(atoms) == 1:
+        pytest.skip("one atom has no internal coordinates")
     lines = generate_zmat(atoms, CfourOptions(job=job)).split("\n")
     end = lines.index("")
     assert len(lines[1:end]) == len(atoms)
     assert not any("*CFOUR" in line for line in lines[:end])
+    if job != "sp":  # the variables have their own block
+        end = lines.index("", end + 1)
     assert lines[end + 1].startswith("*CFOUR(")
     # The keyword section is one block and a blank line ends the file.
     assert "" not in lines[end + 1:-2]
@@ -172,12 +180,12 @@ def test_frequency_keywords():
         build_keywords(CfourOptions(job="freq", freq_mode="ANALYTIC", fd_stepsize=5))
 
 
-def test_opt_freq_carry_documented_cartesian_warning():
+def test_opt_freq_say_that_a_zmatrix_is_written():
     assert job_warnings(CfourOptions(job="sp")) == []
     for job in ("opt", "freq"):
         warnings = job_warnings(CfourOptions(job=job))
         assert len(warnings) == 1
-        assert "single-point" in warnings[0]
+        assert "Z-matrix" in warnings[0]
 
 
 def test_unknown_job_rejected():
@@ -338,14 +346,14 @@ def test_golden_opt_and_freq():
         title="Water opt", method="HF", basis="DZ", job="opt", geo_conv=6,
     ))
     assert text.splitlines()[-3:-1] == [
-        "*CFOUR(CALC=SCF,BASIS=DZ,COORD=CARTESIAN,UNITS=ANGSTROM,GEO_METHOD=NR",
+        "*CFOUR(CALC=SCF,BASIS=DZ,COORD=INTERNAL,UNITS=ANGSTROM,GEO_METHOD=NR",
         " GEO_CONV=6)",
     ]
     text = generate_zmat(WATER, CfourOptions(
         title="Water freq", method="MP2", basis="PVDZ", job="freq",
     ))
     assert text.splitlines()[-2] == (
-        "*CFOUR(CALC=MP2,BASIS=PVDZ,COORD=CARTESIAN,UNITS=ANGSTROM,VIB=FINDIF)"
+        "*CFOUR(CALC=MP2,BASIS=PVDZ,COORD=INTERNAL,UNITS=ANGSTROM,VIB=FINDIF)"
     )
 
 
@@ -378,6 +386,87 @@ def test_basis_outside_the_list_is_written_with_a_remark():
             build_keywords(CfourOptions(basis=basis))
 
 
-def test_optimization_warning_says_that_it_cannot_run():
-    assert "cannot optimize" in job_warnings(CfourOptions(job="opt"))[0]
-    assert "may not run" in job_warnings(CfourOptions(job="freq"))[0]
+# -- Z-matrix of optimizations and frequencies --------------------------
+
+ACETYLENE = [("C", 0, 0, 0.6), ("C", 0, 0, -0.6), ("H", 0, 0, 1.66), ("H", 0, 0, -1.66)]
+#: S-configured CHFClBr: a wrong sign of the dihedrals gives its mirror image.
+CHIRAL = [
+    ("C", 0.0, 0.0, 0.0), ("H", 0.0, 0.0, 1.09), ("F", 1.27, 0.0, -0.45),
+    ("Cl", -0.83, 1.44, -0.59), ("Br", -0.91, -1.58, -0.64),
+]
+
+
+def _cartesian(geometry, variables):
+    """Coordinates of the real atoms, by the rules of the CFOUR manual."""
+    values = {name: float(value) for name, value in (v.split("=") for v in variables)}
+    points, real = [], []
+    for line in geometry:
+        fields = line.split(" ")
+        places = [np.array(points[int(i) - 1]) for i in fields[1::2]]
+        numbers = [values[name.rstrip("*")] for name in fields[2::2]]
+        if not places:
+            point = np.zeros(3)
+        elif len(places) == 1:
+            point = np.array([0.0, 0.0, numbers[0]])
+        else:
+            axis = places[1] - places[0]
+            axis /= np.linalg.norm(axis)
+            side, angle = np.array([1.0, 0.0, 0.0]), np.radians(numbers[1])
+            if len(places) == 3:
+                side = places[2] - places[1]
+                side -= side @ axis * axis
+                side /= np.linalg.norm(side)
+                turn = np.radians(numbers[2])
+                side = np.cos(turn) * side - np.sin(turn) * np.cross(axis, side)
+            point = places[0] + numbers[0] * (np.cos(angle) * axis + np.sin(angle) * side)
+        points.append(point)
+        if fields[0] != "X":
+            real.append(point)
+    return np.array(real)
+
+
+@pytest.mark.parametrize("atoms", [WATER, ACETYLENE, CHIRAL])
+def test_zmatrix_gives_the_same_structure(atoms):
+    atoms = [(a.symbol, a.x, a.y, a.z) if hasattr(a, "symbol") else a for a in atoms]
+    for order in itertools.permutations(range(len(atoms))):
+        chosen = [atoms[i] for i in order]
+        geometry, variables = zmatrix(chosen, optimize=True)
+        assert [g.split()[0] for g in geometry if g[:2] != "X "] == [a[0] for a in chosen]
+        old = np.array([a[1:] for a in chosen], dtype=float)
+        new = _cartesian(geometry, variables)
+        old, new = old - old.mean(0), new - new.mean(0)
+        u, _, vt = np.linalg.svd(new.T @ old)
+        fix = np.diag([1, 1, np.sign(np.linalg.det(u @ vt))])
+        assert np.abs(new @ u @ fix @ vt - old).max() < 1e-6
+        # Every internal degree of freedom of the atoms, and no more.
+        assert sum(g.count("*") for g in geometry) == 3 * len(atoms) - 6
+
+
+def test_linear_group_gets_a_dummy_atom_that_is_not_optimized():
+    text = generate_zmat(ACETYLENE, CfourOptions(job="opt"))
+    geometry, variables = text.split("\n\n")[:2]
+    dummies = [line for line in geometry.splitlines() if line.startswith("X ")]
+    assert dummies and not any("*" in line for line in dummies)
+    angles = [float(v.split("=")[1]) for v in variables.splitlines() if v[0] == "A"]
+    assert all(20 < angle < 160 for angle in angles)
+
+
+def test_only_an_optimization_has_stars():
+    text = generate_zmat(WATER, CfourOptions(job="freq"))
+    assert "*" not in text.split("*CFOUR")[0]
+    assert "COORD=INTERNAL" in text
+    assert "COORD=CARTESIAN" in generate_zmat(WATER, CfourOptions(job="sp"))
+
+
+def test_variable_names_have_at_most_three_characters():
+    chain = [("H", 0.8 * (i % 2), 0.3 * (i % 3), 0.9 * i) for i in range(150)]
+    geometry, variables = zmatrix(chain, optimize=False)
+    names = [v.split("=")[0] for v in variables]
+    assert max(map(len, names)) == 3
+    assert len(set(names)) == len(names)
+
+
+@pytest.mark.parametrize("atoms", [[("He", 0, 0, 0)], [("H", 0, 0, 0), ("H", 0, 0, 0)]])
+def test_jobs_without_a_zmatrix_are_refused(atoms):
+    with pytest.raises(CfourError):
+        generate_zmat(atoms, CfourOptions(job="opt"))

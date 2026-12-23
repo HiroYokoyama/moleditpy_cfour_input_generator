@@ -5,7 +5,7 @@ import logging
 import os
 
 PLUGIN_NAME = "CFOUR Input Generator"
-PLUGIN_VERSION = "0.1.3"
+PLUGIN_VERSION = "0.2.0"
 PLUGIN_AUTHOR = "HiroYokoyama"
 PLUGIN_DESCRIPTION = (
     "Generates input files (ZMAT) for CFOUR (Coupled-Cluster techniques "
@@ -51,6 +51,14 @@ def find_job_manager(main_window):
 # Molecule extraction
 # ----------------------------------------------------------------------
 
+def _is_ghost(atom):
+    """True for the XYZ Editor's ghost labels: ``H:``, ``H-Bq``, ``Bq``."""
+    if not (hasattr(atom, "HasProp") and atom.HasProp("custom_symbol")):
+        return False
+    label = atom.GetProp("custom_symbol").strip().upper()
+    return label == "BQ" or label.endswith((":", "-BQ"))
+
+
 def _atoms_from_rdkit(mol):
     from .generator import Atom
 
@@ -58,6 +66,11 @@ def _atoms_from_rdkit(mol):
     atoms = []
     for i in range(mol.GetNumAtoms()):
         atom = mol.GetAtomWithIdx(i)
+        if _is_ghost(atom):
+            raise ValueError(
+                "it has ghost atoms, which this plugin cannot write. "
+                "Remove them in the XYZ Editor"
+            )
         pos = conformer.GetAtomPosition(i)
         atoms.append(Atom(atom.GetSymbol(), float(pos.x), float(pos.y), float(pos.z)))
     return atoms
