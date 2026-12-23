@@ -1,8 +1,8 @@
 """Golden and validation tests for the pure-Python CFOUR generator."""
 
 import itertools
+import math
 
-import numpy as np
 import pytest
 
 from cfour_input_generator.generator import (
@@ -396,33 +396,61 @@ CHIRAL = [
 ]
 
 
+def _sub(a, b):
+    return [x - y for x, y in zip(a, b)]
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _cross(a, b):
+    return [a[i - 2] * b[i - 1] - a[i - 1] * b[i - 2] for i in range(3)]
+
+
+def _unit(a):
+    return [x / math.sqrt(_dot(a, a)) for x in a]
+
+
 def _cartesian(geometry, variables):
     """Coordinates of the real atoms, by the rules of the CFOUR manual."""
     values = {name: float(value) for name, value in (v.split("=") for v in variables)}
     points, real = [], []
     for line in geometry:
         fields = line.split(" ")
-        places = [np.array(points[int(i) - 1]) for i in fields[1::2]]
+        places = [points[int(i) - 1] for i in fields[1::2]]
         numbers = [values[name.rstrip("*")] for name in fields[2::2]]
         if not places:
-            point = np.zeros(3)
+            point = [0.0, 0.0, 0.0]
         elif len(places) == 1:
-            point = np.array([0.0, 0.0, numbers[0]])
+            point = [0.0, 0.0, numbers[0]]
         else:
-            axis = places[1] - places[0]
-            axis /= np.linalg.norm(axis)
-            side, angle = np.array([1.0, 0.0, 0.0]), np.radians(numbers[1])
+            axis = _unit(_sub(places[1], places[0]))
+            side, angle = [1.0, 0.0, 0.0], math.radians(numbers[1])
             if len(places) == 3:
-                side = places[2] - places[1]
-                side -= side @ axis * axis
-                side /= np.linalg.norm(side)
-                turn = np.radians(numbers[2])
-                side = np.cos(turn) * side - np.sin(turn) * np.cross(axis, side)
-            point = places[0] + numbers[0] * (np.cos(angle) * axis + np.sin(angle) * side)
+                bond = _sub(places[2], places[1])
+                along = _dot(bond, axis)
+                flat = _unit([x - along * y for x, y in zip(bond, axis)])
+                turn, across = math.radians(numbers[2]), _cross(axis, flat)
+                side = [math.cos(turn) * x - math.sin(turn) * y for x, y in zip(flat, across)]
+            point = [
+                p + numbers[0] * (math.cos(angle) * x + math.sin(angle) * y)
+                for p, x, y in zip(places[0], axis, side)
+            ]
         points.append(point)
         if fields[0] != "X":
             real.append(point)
-    return np.array(real)
+    return real
+
+
+def _shape(points):
+    """Distances, and signed volumes that a mirror image has the other way round."""
+    distances = [math.dist(a, b) for a, b in itertools.combinations(points, 2)]
+    volumes = [
+        _dot(_sub(b, a), _cross(_sub(c, a), _sub(d, a)))
+        for a, b, c, d in itertools.combinations(points, 4)
+    ]
+    return distances + volumes
 
 
 @pytest.mark.parametrize("atoms", [WATER, ACETYLENE, CHIRAL])
@@ -432,12 +460,8 @@ def test_zmatrix_gives_the_same_structure(atoms):
         chosen = [atoms[i] for i in order]
         geometry, variables = zmatrix(chosen, optimize=True)
         assert [g.split()[0] for g in geometry if g[:2] != "X "] == [a[0] for a in chosen]
-        old = np.array([a[1:] for a in chosen], dtype=float)
-        new = _cartesian(geometry, variables)
-        old, new = old - old.mean(0), new - new.mean(0)
-        u, _, vt = np.linalg.svd(new.T @ old)
-        fix = np.diag([1, 1, np.sign(np.linalg.det(u @ vt))])
-        assert np.abs(new @ u @ fix @ vt - old).max() < 1e-6
+        rebuilt = _shape(_cartesian(geometry, variables))
+        assert rebuilt == pytest.approx(_shape([a[1:] for a in chosen]), abs=1e-6)
         # Every internal degree of freedom of the atoms, and no more.
         assert sum(g.count("*") for g in geometry) == 3 * len(atoms) - 6
 
